@@ -2,6 +2,7 @@
 import datetime
 from distutils.version import StrictVersion
 import hashlib
+import json
 import os
 import random
 import re
@@ -51,7 +52,7 @@ WGET_AT = find_executable(
     'Wget+AT',
     HigherVersion(
         r'(GNU Wget 1\.[0-9]{2}\.[0-9]{1}-at\.[0-9]{8}\.[0-9]{2})[^0-9a-zA-Z\.-_]',
-        'GNU Wget 1.21.3-at.20260319.01'
+        'GNU Wget 1.21.3-at.20261202.02'
     ),
     [
         './wget-at',
@@ -68,7 +69,7 @@ if not WGET_AT:
 #
 # Update this each time you make a non-cosmetic change.
 # It will be added to the WARC files and reported to the tracker.
-VERSION = '20261107.01'
+VERSION = '20261209.01'
 USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:136.0) Gecko/20100101 Firefox/136.0'
 TRACKER_ID = 'youtube'
 TRACKER_HOST = 'legacy-api.arpa.li'
@@ -347,7 +348,7 @@ class SetCookies(SimpleTask):
                         '--tries', '1',
                         '--save-cookies', item['cookie_file'],
                         '--keep-session-cookies',
-                        '--impersonate', 'firefox148-h1',
+                        '--impersonate', 'firefox161-h1',
                         '--header', 'Accept-Encoding: identity',
                         *prefer_family,
                         'https://www.youtube.com/'
@@ -454,10 +455,22 @@ class WgetArgs(object):
             WGET_AT,
             #'-U', USER_AGENT,
             '-nv',
+            '--config', ItemInterpolation('%(item_dir)s/.wgetrc'),
             '--host-lookups', 'dns',
             '--hosts-file', '/dev/null',
             '--resolvconf-file', '/dev/null',
-            '--dns-servers', '9.9.9.10,149.112.112.10,2620:fe::10,2620:fe::fe:10',
+            '--dns-servers', 'tls://doughstack.archiveteam.org',
+            '--dns-bootstrap-servers', ','.join([
+                '1.1.1.1',
+                '1.0.0.1',
+                '2606:4700:4700::1111',
+                '2606:4700:4700::1001'
+            ]),
+            '--dns-request-flags', 'ad,do',
+            '--dns-edns-option', '3,26,15:0000',
+            '--dns-edns-option', '65001:' + item['sigs']['doh'].encode().hex(),
+            '--warc-dns-request-response',
+            '--shuffle-dns',
             '--reject-reserved-subnets',
             '--content-on-error',
             '--lua-script', 'youtube.lua',
@@ -465,7 +478,6 @@ class WgetArgs(object):
             '--output-document', ItemInterpolation('%(item_dir)s/wget.tmp'),
             '--truncate-output',
             '-e', 'robots=off',
-            '--rotate-dns',
             '--recursive', '--level=inf',
             '--no-parent',
             '--page-requisites',
@@ -484,9 +496,16 @@ class WgetArgs(object):
             '--load-cookies', ItemValue('cookie_file'),
             '--save-cookies', ItemValue('cookie_file'),
             '--keep-session-cookies',
-            '--impersonate', 'firefox148-h1',
+            '--impersonate', 'firefox161-h1',
             '--header', 'Accept-Encoding: identity'
         ]
+        with open(os.path.join(item['item_dir'], '.wgetrc'), 'w') as f:
+            for name, value in {
+                'x-wget-at-tracker-signatures-full': item['sigs']['full'],
+                'x-wget-at-tracker-signatures-partial': item['sigs']['partial'],
+                'x-wget-at-tracker-signatures-items': json.dumps(item['sigs']['items']),
+            }.items():
+                f.write('warc_header = {}: {}\n'.format(name, value))
 
         if 'PREFER_IPV4' in os.environ:
             wget_args.extend(['--prefer-family', 'IPv4'])
@@ -523,7 +542,10 @@ class WgetArgs(object):
         item['item_name_newline'] = item['item_name'].replace('\0', '\n')
 
         if 'bind_address' in globals():
-            wget_args.extend(['--bind-address', globals()['bind_address']])
+            wget_args.extend([
+                '--bind-address', globals()['bind_address'],
+                '--bind-dns-address', globals()['bind_address']
+            ])
             print('')
             print('*** Wget will bind address at {0} ***'.format(
                 globals()['bind_address']))
